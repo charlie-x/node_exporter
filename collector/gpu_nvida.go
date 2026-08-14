@@ -50,13 +50,26 @@ func init() {
 	registerCollector("nvidia", defaultEnabled, NewGPUCollector)
 }
 
+// noopGPUCollector is returned when NVML cannot be initialised (e.g. gpu-less
+// boxes or missing libnvidia-ml.so). node_exporter treats a factory error as
+// fatal, so instead of failing the whole exporter this collector silently
+// exports nothing and keeps the exporter alive.
+type noopGPUCollector struct{}
+
+// Update implements the Collector interface and exports nothing.
+func (g *noopGPUCollector) Update(ch chan<- prometheus.Metric) error {
+	return nil
+}
+
 // NewGPUCollector creates a new GPU collector and initialises NVML
-// returns an error if NVML cannot be initialised
+// returns a no-op collector if NVML cannot be initialised so that
+// gpu-less machines still run the exporter
 func NewGPUCollector(logger *slog.Logger) (Collector, error) {
 	// initialise NVML
 	ret := nvml.Init()
 	if ret != nvml.SUCCESS {
-		return nil, fmt.Errorf("could not initialise NVML: %v", ret)
+		logger.Warn("could not initialise NVML, gpu metrics disabled", "return", ret)
+		return &noopGPUCollector{}, nil
 	}
 
 	// create metric descriptors
