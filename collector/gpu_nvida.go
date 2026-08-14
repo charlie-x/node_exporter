@@ -123,69 +123,70 @@ func (g *gpuCollector) Update(ch chan<- prometheus.Metric) error {
 			name = "unknown"
 		}
 
-		// retrieve GPU utilization rates
-		util, ret := device.GetUtilizationRates()
-		if ret != nvml.SUCCESS {
-			g.logger.Warn("failed to get GPU utilization", "gpu_index", i, "return", ret)
-			continue
-		}
-
-		// retrieve GPU temperature
-		temp, ret := device.GetTemperature(nvml.TEMPERATURE_GPU)
-		if ret != nvml.SUCCESS {
-			g.logger.Warn("failed to get GPU temperature", "gpu_index", i, "return", ret)
-			continue
-		}
-
-		// retrieve GPU memory info
-		mem, ret := device.GetMemoryInfo()
-		if ret != nvml.SUCCESS {
-			g.logger.Warn("failed to get GPU memory info", "gpu_index", i, "return", ret)
-			continue
-		}
-
 		gpuIndex := strconv.Itoa(i)
 
-		gpuUtilization := float64(util.Gpu)
-
-		// export metrics
-		ch <- prometheus.MustNewConstMetric(
-			g.gpuUtilizationDesc,
-			prometheus.GaugeValue,
-			gpuUtilization,
-			gpuIndex, name,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			g.gpuTemperatureDesc,
-			prometheus.GaugeValue,
-			float64(temp),
-			gpuIndex, name,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			g.gpuMemoryTotalDesc,
-			prometheus.GaugeValue,
-			float64(mem.Total),
-			gpuIndex, name,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			g.gpuMemoryUsedDesc,
-			prometheus.GaugeValue,
-			float64(mem.Used),
-			gpuIndex, name,
-		)
-		ch <- prometheus.MustNewConstMetric(
-			g.gpuMemoryFreeDesc,
-			prometheus.GaugeValue,
-			float64(mem.Free),
-			gpuIndex, name,
-		)
-		// export a static metric with GPU information
+		// export a static metric with GPU information. this is emitted even
+		// if the per-metric queries below are unsupported, so unified-memory
+		// platforms (e.g. jetson tegra) still show up in dashboards.
 		ch <- prometheus.MustNewConstMetric(
 			g.gpuInfoDesc,
 			prometheus.GaugeValue,
 			1,
 			gpuIndex, name,
 		)
+
+		// retrieve GPU utilization rates (best-effort: the tegra nvml shim
+		// returns ERROR_NOT_SUPPORTED for this on unified-memory platforms)
+		util, ret := device.GetUtilizationRates()
+		if ret == nvml.SUCCESS {
+			ch <- prometheus.MustNewConstMetric(
+				g.gpuUtilizationDesc,
+				prometheus.GaugeValue,
+				float64(util.Gpu),
+				gpuIndex, name,
+			)
+		} else if ret != nvml.ERROR_NOT_SUPPORTED {
+			g.logger.Warn("failed to get GPU utilization", "gpu_index", i, "return", ret)
+		}
+
+		// retrieve GPU temperature (best-effort)
+		temp, ret := device.GetTemperature(nvml.TEMPERATURE_GPU)
+		if ret == nvml.SUCCESS {
+			ch <- prometheus.MustNewConstMetric(
+				g.gpuTemperatureDesc,
+				prometheus.GaugeValue,
+				float64(temp),
+				gpuIndex, name,
+			)
+		} else if ret != nvml.ERROR_NOT_SUPPORTED {
+			g.logger.Warn("failed to get GPU temperature", "gpu_index", i, "return", ret)
+		}
+
+		// retrieve GPU memory info (best-effort: not supported on
+		// unified-memory platforms where cpu and gpu share one pool)
+		mem, ret := device.GetMemoryInfo()
+		if ret == nvml.SUCCESS {
+			ch <- prometheus.MustNewConstMetric(
+				g.gpuMemoryTotalDesc,
+				prometheus.GaugeValue,
+				float64(mem.Total),
+				gpuIndex, name,
+			)
+			ch <- prometheus.MustNewConstMetric(
+				g.gpuMemoryUsedDesc,
+				prometheus.GaugeValue,
+				float64(mem.Used),
+				gpuIndex, name,
+			)
+			ch <- prometheus.MustNewConstMetric(
+				g.gpuMemoryFreeDesc,
+				prometheus.GaugeValue,
+				float64(mem.Free),
+				gpuIndex, name,
+			)
+		} else if ret != nvml.ERROR_NOT_SUPPORTED {
+			g.logger.Warn("failed to get GPU memory info", "gpu_index", i, "return", ret)
+		}
 	}
 
 	return nil
